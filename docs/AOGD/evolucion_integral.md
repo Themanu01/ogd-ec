@@ -42,6 +42,19 @@ Perfil: el selector **Gerente · resumen / Analista · detalle** cambia la profu
 
 Cálculo en `herramientas/centro-calculo.js` (una sola fuente, con prueba numérica); pintado en `index.html` (`renderCentro`).
 
+### 3.1 Segunda ronda (2026-12-14): proyección, impacto y persistencia
+
+- **Las herramientas publican más al resumen compartido** (sin campos ni capturas nuevas; todo sale de lo que ya calculan):
+  - Revisión Diaria: cierre proyectado por canal (`proy`: cierre, piso, techo, meta; mismo método del tablero), impacto observado de cada hallazgo (`imp` = plan − real acumulado).
+  - Comercial: impacto proyectado de las categorías por recuperar (`imp` = brecha de cierre contra su meta).
+  - Tráfico y Demanda: estimados en su propia unidad (`est`: pedidos que no llegan, piezas por semana por cubrir); no se convierten a pesos.
+  - Las cuatro: `desde`, la fecha en que el hallazgo se publicó por primera vez y se conserva mientras siga publicado.
+- **Una sola fuente de cifras (regla del propietario):** el Centro **no recalcula** el mes ni la proyección. La Revisión Diaria publica (`mesHoy`) lo que muestran sus tarjetas, calculado con las mismas funciones y los mismos registros (venta real, plan comparable, cumplimiento, brecha, cierre proyectado con piso y techo, meta y el puente tráfico · conversión · ticket), tanto del consolidado como de cada canal. El Centro y la ficha de canal de Estrategia pintan esas cifras tal cual. Una prueba (`centro-publicacion.js`) comprueba que lo publicado aparece en la pantalla de la Revisión Diaria y que cada canal coincide con su tarjeta. El **ritmo reciente** de cada canal (la ventana de pacing) es otra lectura y se rotula así para no confundirla con el mes.
+- **Centro:** muestra el cierre proyectado publicado (rotulado como estimación), el impacto de cada hallazgo (pesos observados o proyectados, o el estimado en su unidad, o «sin cifra publicada»), ordena por nivel y, dentro del nivel, por impacto en pesos, y explica por qué cada hallazgo tiene su nivel («Por qué este nivel» en la vista Analista).
+- **Alertas unificadas:** nivel Crítica/Alta/Media/Informativa según prioridad de la herramienta, decisión pedida, impacto y persistencia. Regla propia del Centro: una prioridad media con 3 días o más publicada sube a Alta; nunca a Crítica por persistencia. El impacto no se suma entre hallazgos (RD observa la brecha acumulada y Comercial proyecta el cierre; pueden traslaparse).
+- **Perfil:** el Gerente solo ve los hallazgos cuyo rol incluye `g`; el Analista ve todos.
+- **Se quitó «Qué decidir hoy» de Estrategia y pilares:** era el mismo contenido que ahora vive en el Centro y esa pestaña es informativa del perfil.
+
 ## 4. Matriz perfil–módulo
 
 | Módulo | Gerente | Analista |
@@ -54,6 +67,38 @@ Cálculo en `herramientas/centro-calculo.js` (una sola fuente, con prueba numér
 | Acciones | Pendientes, vencidas, bloqueadas | Seguimiento, antes y después |
 
 Quién detecta, analiza, decide, ejecuta y valida: con los campos actuales (origen, responsable, estatus, compromiso, resultado) se distingue **origen** (quien detecta: la herramienta) y **responsable** (quien ejecuta o da seguimiento). Decide y valida no tienen campo propio; **limitación documentada, sin agregar campos**. Un hallazgo no se asigna al Analista solo por haberlo detectado.
+
+## 4.1 Consistencia de cifras entre tableros (verificada con datos reales, 2026-12-14)
+
+Comparación de noviembre completo y diciembre al día 10, por canal, contra la base:
+
+| Cifra | Revisión Diaria | Comercial | Tráfico | Resultado |
+|---|---|---|---|---|
+| Venta (4 canales) | lee de Comercial | `comercial_dia` | no la usa | **Idénticas al peso** en los dos meses |
+| Pedidos (4 canales) | lee de Comercial | `comercial_dia` | — | **Idénticos** |
+| Sesiones Web y App | lee de Tráfico | — | `trafico_registros` | **Idénticas** |
+| Plan del mes | `tablero_estado` | lo lee de `tablero_estado` | — | Misma fuente |
+| Cumplimiento, cierre proyectado, piso, techo y meta | `calcularMetricasCalendarioMTD` | copia de la fórmula (`calcularMes`) | — | **Iguales** con los mismos datos (prueba `consistencia-tableros.js`, cortes 10 y 20 de noviembre) |
+| Pedidos de Web y App | los de Comercial | los suyos | **compras de GA4** | **No coinciden**: App +38.6 % (5,025 contra 3,625) en noviembre y +40.2 % en diciembre; Web +7.1 % en noviembre y −1.5 % en diciembre |
+
+Consecuencias y lectura:
+
+- La conversión de la Revisión Diaria (pedidos de Comercial ÷ sesiones) y la de Tráfico (compras de GA4 ÷ sesiones) **no son la misma cifra** en App: es una diferencia de definición (GA4 no descuenta cancelaciones y puede contar eventos que el sistema de ventas no), no un error de cálculo. Tráfico ya la mide en su panel de integridad con tolerancia de 8 %: Web queda dentro y App sale como diferencia grave. Para decisiones de plan y de venta se usa la conversión de la Revisión Diaria; la de Tráfico sirve para comparar fuentes y dispositivos entre sí (misma fuente de pedidos y sesiones).
+- Ticket promedio: Comercial y Revisión Diaria lo calculan con venta ÷ pedidos del sistema de ventas; Tráfico usa los ingresos de GA4 si el archivo los trae (hoy están vacíos en la base) o el ticket configurado. No se compararon entre sí.
+- Con captura incompleta (días o canales sin dato) la Revisión Diaria compara contra el **plan de lo capturado**, y Comercial muestra el cumplimiento contra el plan completo al corte. Con captura completa coinciden; con huecos dicen un porcentaje distinto. Hoy no hay huecos en la base. Queda como diferencia conocida.
+- No se comparó con datos reales Demanda ni Promociones/Calendario; ambos leen la venta de `comercial_dia`.
+
+### 4.2 Conversión en dos versiones (2026-12-14)
+
+Los pedidos de GA4 y los de Comercial no coinciden (App ≈ +40 %, Web dentro de 8 %), y es esperado: GA4 no descuenta cancelaciones. En vez de esconder la diferencia, los dos tableros que cruzan ambas fuentes muestran las dos conversiones sobre **las mismas sesiones y fechas**:
+
+- **Conv. real** = pedidos de Comercial ÷ sesiones. Es la que cuadra con venta y meta; se usa para decidir.
+- **Conv. GA4** = compras de GA4 ÷ sesiones. Sirve para comparar fuentes y dispositivos, donde solo GA4 tiene detalle.
+- Diferencia en puntos porcentuales y en % de pedidos; se marca «revisar medición» solo si pasa la tolerancia de pedidos (8 %, la misma del panel de integridad).
+
+Dónde: Tráfico y Conversión (bloque «Valor del tráfico», `#conv-doble`) y Revisión Diaria (tabla del pacing, por canal Web y App; usa los pedidos que ya trae `trafico_integridad`, sin consulta nueva). El Centro de Dirección sigue mostrando solo la real. Por fuente o dispositivo queda solo GA4, porque Comercial no trae ese nivel. Sin datos nuevos ni cambios en la base.
+
+Pruebas: `navegador/conversion-doble.js` y `navegador/conversion-doble-rd.js`.
 
 ## 5. Indicadores y fórmulas revisadas
 
@@ -73,8 +118,10 @@ Ver el informe de la sesión. Nuevas: `calculo-centro.js` (21 comprobaciones num
 
 ## 8. Limitaciones conocidas
 
-- El Centro **no proyecta**: la proyección de cierre, la descomposición pedidos × ticket y las metas mensuales siguen en Revisión Diaria y Comercial, porque no se publican en el resumen compartido. Mostrarlas aquí exigiría que esas herramientas las publiquen (cambio futuro, sin nuevas capturas).
-- Los hallazgos no traen impacto en pesos uniforme, por eso la priorización es cualitativa; no hay persistencia (cuántos días lleva un hallazgo) porque el resumen guarda solo el último corte.
+- El Centro muestra el mes, la proyección de cierre y el puente **tal como los publica la Revisión Diaria**; las metas por categoría siguen en Comercial. **Por verificar con datos reales:** que la proyección de cierre y las metas que muestra Comercial no contradigan a las de la Revisión Diaria (usan fuentes de venta distintas).
+- Si la Revisión Diaria no se ha abierto con la nube conectada desde esta versión, el Centro avisa que el pacing está en formato anterior y no muestra el mes hasta que se publique.
+- Solo Revisión Diaria y Comercial publican impacto en pesos; Tráfico y Demanda publican estimados en pedidos o piezas, y otros hallazgos no traen cifra. La persistencia cuenta días desde la primera publicación seguida: si un hallazgo desaparece y reaparece, reinicia.
+- La regla de persistencia (3 días) es del Centro y no está respaldada por un histórico de las herramientas.
 - Sin la clave compartida o sin nube, el Centro lo indica y no muestra cifras.
 - A 320 px el portal ya tenía ~11 px de desborde horizontal por otros bloques (anterior a este cambio); el Centro no lo aumenta.
 - No validado con datos reales ni con la clave de producción desde este entorno; las pruebas usan datos simulados en el navegador.
@@ -82,8 +129,8 @@ Ver el informe de la sesión. Nuevas: `calculo-centro.js` (21 comprobaciones num
 
 ## 9. Archivos
 
-Nuevos: `herramientas/centro-calculo.js`, `docs/AOGD/evolucion_integral.md`, `.claude/skills/verificacion-tableros/calculo-centro.js`, `.claude/skills/verificacion-tableros/navegador/centro-direccion.js`.
-Modificados: `index.html`, `herramientas/tailwind.css`, `.claude/skills/verificacion-tableros/ejecutar.sh`.
+Nuevos: `herramientas/centro-calculo.js`, `docs/AOGD/evolucion_integral.md`, `.claude/skills/verificacion-tableros/calculo-centro.js`, `.claude/skills/verificacion-tableros/navegador/centro-direccion.js`, `.claude/skills/verificacion-tableros/navegador/centro-publicacion.js`.
+Modificados: `index.html`, las cuatro herramientas (solo su publicación al resumen), `herramientas/tailwind.css`, `.claude/skills/verificacion-tableros/ejecutar.sh`.
 
 ## 10. Conservado, corregido, mejorado
 

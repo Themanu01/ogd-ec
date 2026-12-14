@@ -1504,11 +1504,11 @@
                 });
         }
 
-        function obtenerRegistrosCanalActivo() {
-            if (estadoApp.canal === 'consolidado') {
+        function obtenerRegistrosCanalActivo(canal = estadoApp.canal) {
+            if (canal === 'consolidado') {
                 return construirConsolidadoOmnicanal(estadoApp.datos);
             }
-            return (estadoApp.datos[estadoApp.canal] || []).map(r => {
+            return (estadoApp.datos[canal] || []).map(r => {
                 const ev = evaluarIntegridadRegistroCanal(r);
                 return {
                     ...r,
@@ -1521,9 +1521,9 @@
                         faltantesCount: ev.tieneVenta ? 0 : 1,
                         totalCanales: 1,
                         coberturaCanalesPct: ev.tieneVenta ? 100 : 0,
-                        canalesCapturados: ev.tieneVenta ? [estadoApp.canal] : [],
-                        canalesFaltantes: ev.tieneVenta ? [] : [estadoApp.canal],
-                        canalesCamposIncompletos: (ev.tieneVenta && !ev.camposCompletos) ? [estadoApp.canal] : []
+                        canalesCapturados: ev.tieneVenta ? [canal] : [],
+                        canalesFaltantes: ev.tieneVenta ? [] : [canal],
+                        canalesCamposIncompletos: (ev.tieneVenta && !ev.camposCompletos) ? [canal] : []
                     }
                 };
             });
@@ -2750,7 +2750,13 @@ const ppF = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' pp';
                 const out = [ghC(nom, 5)];
                 if (cfg) out.push(filaCif(cfg.etiquetaTrafico, ses, hay ? aggr.planS : null, fmtNumero, 'n'));
                 out.push(filaCif('Pedidos', p, hay ? aggr.planP : null, fmtNumero, 'n'));
-                if (cfg) out.push(filaCif('Conversión (CR)', crR, crP, v2 => v2.toFixed(2) + ' %', 'pp'));
+                if (cfg) out.push(filaCif('Conv. real (pedidos de Comercial ÷ sesiones)', crR, crP, v2 => v2.toFixed(2) + ' %', 'pp'));
+                // Referencia: conversión con las compras de GA4 sobre las mismas sesiones y fechas. Solo Web y App, y solo si Tráfico trae pedidos de GA4.
+                const nombreFuente = nom === 'Web' || /e-?commerce|web/i.test(nom) ? 'Web' : (/app/i.test(nom) ? 'App' : null);
+                if (cfg && hay && nombreFuente && FUENTE.ped) {
+                    let sg = 0, pg = 0; Object.keys(FUENTE.ses).forEach(k => { if (!k.startsWith(nombreFuente + '|')) return; const f = k.slice(nombreFuente.length + 1); if (f >= iniCif && f <= estadoApp.fechaCorte) { sg += FUENTE.ses[k]; pg += FUENTE.ped[k] || 0; } });
+                    if (sg > 0) { const cg = pg / sg * 100, difPed = aggr.pedidos > 0 ? (pg - aggr.pedidos) / aggr.pedidos * 100 : null, tol = (igCfg().aj && igCfg().aj.tolPed) || 8, fuera = difPed !== null && Math.abs(difPed) > tol;
+                        out.push(`<tr class="pm-sub"><th scope="row" data-l="">Conv. GA4 (referencia: compras de GA4 ÷ sesiones)</th><td data-l="Acumulado"><strong>${cg.toFixed(2)} %</strong></td><td data-l="Plan del periodo">—</td><td data-l="Delta" colspan="2" class="${fuera ? 'pm-neg' : 'pm-mut'}">${difPed === null ? '—' : `GA4 cuenta ${sgn(difPed)}${Math.abs(difPed).toFixed(1)} % pedidos · ${fuera ? 'revisar medición en Tráfico' : 'dentro de la tolerancia de ' + tol + ' %'}`}</td></tr>`); } }
                 out.push(filaCif('Ticket promedio', tkR, tkP, fmtMoneda, 'mon'));
                 out.push(filaCif('Venta', v, hay ? aggr.planV : null, fmtMoneda, 'mon'));
                 return out.join('');
@@ -5175,9 +5181,9 @@ const ppF = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' pp';
                 const com = {}, ult = {}; let pg = 0;
                 for (;;) { const { data, error } = await NUBE.client.from('comercial_dia').select('fecha,canal,pedidos,venta').order('fecha').range(pg * 1000, pg * 1000 + 999); if (error) throw error;
                     data.forEach(x => { com[`${x.canal}|${x.fecha}`] = { p: Number(x.pedidos), v: Number(x.venta) }; if (!ult[x.canal] || x.fecha > ult[x.canal]) ult[x.canal] = x.fecha; }); if (data.length < 1000) break; pg++; }
-                const ses = {}, r = await NUBE.client.rpc('trafico_integridad'); if (r.error) throw r.error;
-                r.data.dias.forEach(x => { const c = x.c === 'Web' ? 'Web' : 'App'; ses[`${c}|${x.f}`] = (ses[`${c}|${x.f}`] || 0) + Number(x.ses); if (!ult['Tráfico ' + c] || x.f > ult['Tráfico ' + c]) ult['Tráfico ' + c] = x.f; });
-                Object.assign(FUENTE, { com, ses, ult, listo: true, activa: true, cuando: Date.now() });
+                const ses = {}, ped = {}, r = await NUBE.client.rpc('trafico_integridad'); if (r.error) throw r.error;
+                r.data.dias.forEach(x => { const c = x.c === 'Web' ? 'Web' : 'App'; ses[`${c}|${x.f}`] = (ses[`${c}|${x.f}`] || 0) + Number(x.ses); ped[`${c}|${x.f}`] = (ped[`${c}|${x.f}`] || 0) + Number(x.ped || 0); if (!ult['Tráfico ' + c] || x.f > ult['Tráfico ' + c]) ult['Tráfico ' + c] = x.f; });
+                Object.assign(FUENTE, { com, ses, ped, ult, listo: true, activa: true, cuando: Date.now() });
                 const cambio = aplicarFuentes();
                 if (cambio) guardarEstadoLocal();
                 IG.raw = null; renderizarTodo();
@@ -5584,17 +5590,33 @@ const ppF = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' pp';
 
         function resumenHoyItems() {
             const out = [], L = clasificarExcepcionesHoy(), href = 'herramientas/Tablero_de_Control_-_Revision_Diaria.html';
-            L.filter(x => x.g === 'alta' || x.g === 'media').slice(0, 3).forEach(x => out.push({ tipo: x.g === 'alta' ? 'decidir' : 'semana', pri: x.g === 'alta' ? 'alta' : 'media', rol: x.g === 'alta' ? ['g', 'a'] : ['a'], t: x.g === 'alta' ? `Decidir ahora: ${x.nombre} fuera de su pacing` : `Vigilar: ${x.nombre} fuera de su pacing`, x: `Va en ${x.pct.toFixed(1)} % de su plan acumulado (${x.ventana}): ${fmtMoneda(x.acum.ventaReal)} contra ${fmtMoneda(x.acum.ventaPlan)}. El día de corte vendió ${x.pctDia.toFixed(0)} % de su plan${x.n >= 2 ? ', ' + x.n + ' días seguidos bajo su plan diario' : ''}.${x.g === 'alta' ? ' El Gerente decide si requiere acción hoy.' : ' Confirma que el acumulado cierre la brecha.'}`, por: [['Pacing', `${x.pct.toFixed(1)} %`, 'mal'], ...(x.por || [])], causa: x.causa, href }));
+            L.filter(x => x.g === 'alta' || x.g === 'media').slice(0, 3).forEach(x => out.push({ tipo: x.g === 'alta' ? 'decidir' : 'semana', pri: x.g === 'alta' ? 'alta' : 'media', rol: x.g === 'alta' ? ['g', 'a'] : ['a'], t: x.g === 'alta' ? `Decidir ahora: ${x.nombre} fuera de su pacing` : `Vigilar: ${x.nombre} fuera de su pacing`, x: `Va en ${x.pct.toFixed(1)} % de su plan acumulado (${x.ventana}): ${fmtMoneda(x.acum.ventaReal)} contra ${fmtMoneda(x.acum.ventaPlan)}. El día de corte vendió ${x.pctDia.toFixed(0)} % de su plan${x.n >= 2 ? ', ' + x.n + ' días seguidos bajo su plan diario' : ''}.${x.g === 'alta' ? ' El Gerente decide si requiere acción hoy.' : ' Confirma que el acumulado cierre la brecha.'}`, por: [['Pacing', `${x.pct.toFixed(1)} %`, 'mal'], ...(x.por || [])], causa: x.causa, href, imp: Math.max(0, Math.round(x.acum.ventaPlan - x.acum.ventaReal)), impTipo: 'observado' }));
             L.filter(x => x.g === 'sin').slice(0, 2).forEach(x => out.push({ tipo: 'semana', pri: 'media', rol: ['a'], t: `Completar captura: ${x.nombre}`, x: x.sinPlan ? `Hay venta capturada pero no hay plan para el corte ${estadoApp.fechaCorte}.` : `Sin venta capturada en el corte ${estadoApp.fechaCorte}.`, por: [], causa: '', href }));
             return out;
+        }
+        // Lo que muestran las tarjetas del tablero para el mes (venta real contra plan comparable, brecha, cierre proyectado y puente de la brecha),
+        // calculado con las MISMAS funciones y los mismos registros que ellas, para que el Centro de Dirección diga exactamente lo mismo.
+        // canal = 'consolidado' o la clave de un canal. null si no hay ningún día capturado.
+        function mesHoy(canal) {
+            try {
+                const consolidado = canal === 'consolidado', mtd = calcularMetricasCalendarioMTD(obtenerRegistrosCanalActivo(canal), estadoApp.fechaCorte);
+                if (!(mtd.diasCapturadosCount > 0)) return null;
+                const parcial = !!((consolidado ? mtd.esConsolidadoParcial : mtd.pacingParcial) && mtd.planEquivalenteObservado > 0);
+                const plan = parcial ? mtd.planEquivalenteObservado : mtd.planVentaMTD, cumpl = parcial ? mtd.cumplimientoSobreCapturado : mtd.cumplimientoVentaMTD, brecha = mtd.ventaRealObservada - plan;
+                const r = v => v === null || v === undefined || !isFinite(v) ? null : Math.round(v);
+                const o = { real: r(mtd.ventaRealObservada), plan: r(plan), cumpl: cumpl === null || !isFinite(cumpl) ? null : Math.round(cumpl * 10) / 10, brecha: r(brecha), parcial, diasCapturados: mtd.diasCapturadosCount, diasRestantes: mtd.diasRestantesCalendario,
+                    cierre: r(mtd.pronosticoCierreBase), piso: r(mtd.pronosticoCierrePiso), techo: r(mtd.pronosticoCierreTecho), meta: r(mtd.presupuestoTotalMes) };
+                if (consolidado) { const pu = calcularPuenteVenta(Object.keys(CONFIG_CANALES).map(k => calcularMetricasCalendarioMTD(estadoApp.datos[k] || [], estadoApp.fechaCorte)), brecha); if (pu) o.puente = { trafico: r(pu.trafico), conversion: r(pu.conversion), ticket: r(pu.ticket), sinCaptura: r(pu.sinCaptura), sinBase: r(pu.sinBase), total: r(pu.total) }; }
+                return o;
+            } catch (e) { return null; }
         }
         function programarResumenHoy() { clearTimeout(window._tResumen); window._tResumen = setTimeout(publicarResumenHoy, 4000); }
         function publicarResumenHoy() {
             try {
                 if (!NUBE.activo || estadoApp.canal !== 'consolidado') return;
-                const items = resumenHoyItems().slice(0, 6), cfg = (estadoApp.config = estadoApp.config || {}), prev = cfg.resumenHoy, igual = prev && JSON.stringify(prev.items) === JSON.stringify(items), viejo = !prev || !prev.actualizado || (Date.now() - Date.parse(prev.actualizado)) > 6 * 3600e3;
+                const cfg = (estadoApp.config = estadoApp.config || {}), prev = cfg.resumenHoy; const hoyIsoPub = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }, conDesde = (items, prev) => items.map(it => { const q = prev && Array.isArray(prev.items) ? prev.items.find(z => z.t === it.t) : null; return Object.assign({}, it, { desde: (q && q.desde) || hoyIsoPub() }); }); const items = conDesde(resumenHoyItems().slice(0, 6), prev), igual = prev && JSON.stringify(prev.items) === JSON.stringify(items), viejo = !prev || !prev.actualizado || (Date.now() - Date.parse(prev.actualizado)) > 6 * 3600e3;
                 // Pacing por canal (venta acumulada contra plan acumulado de la ventana) para que el portal lo muestre en Estrategia
-                const pc = { corte: estadoApp.fechaCorte, ventana: dhVentana().nombre, canales: clasificarExcepcionesHoy().map(x => ({ c: x.c, nombre: x.nombre, g: x.g, pct: x.pct === undefined ? null : Math.round(x.pct * 10) / 10, real: x.acum ? Math.round(x.acum.ventaReal) : null, plan: x.acum ? Math.round(x.acum.ventaPlan) : null, dias: x.dias === undefined ? null : x.dias, causa: x.causa || '' })) }, igualPc = cfg.pacingCanal && JSON.stringify({ corte: cfg.pacingCanal.corte, ventana: cfg.pacingCanal.ventana, canales: cfg.pacingCanal.canales }) === JSON.stringify(pc);
+                const pc = { corte: estadoApp.fechaCorte, ventana: dhVentana().nombre, canales: clasificarExcepcionesHoy().map(x => ({ c: x.c, nombre: x.nombre, g: x.g, pct: x.pct === undefined ? null : Math.round(x.pct * 10) / 10, real: x.acum ? Math.round(x.acum.ventaReal) : null, plan: x.acum ? Math.round(x.acum.ventaPlan) : null, dias: x.dias === undefined ? null : x.dias, causa: x.causa || '', mes: mesHoy(x.c) })), mes: mesHoy('consolidado') }, igualPc = cfg.pacingCanal && JSON.stringify({ corte: cfg.pacingCanal.corte, ventana: cfg.pacingCanal.ventana, canales: cfg.pacingCanal.canales, mes: cfg.pacingCanal.mes }) === JSON.stringify(pc);
                 if (igual && igualPc && !viejo) return;
                 cfg.pacingCanal = Object.assign({ actualizado: new Date().toISOString() }, pc);
                 cfg.resumenHoy = { actualizado: new Date().toISOString(), filtro: 'Consolidado', items }; if (typeof nubeProgramarGuardado === 'function') nubeProgramarGuardado(); else if (typeof nubeGuardar === 'function') nubeGuardar();

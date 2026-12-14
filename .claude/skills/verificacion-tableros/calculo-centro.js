@@ -2,17 +2,25 @@ const RAIZ = require('path').resolve(__dirname, '../../..');
 // Centro de Dirección: el consolidado suma antes de dividir, los canales sin dato no se rellenan con cero y las acciones cuadran
 const CC = require(RAIZ + '/herramientas/centro-calculo.js');
 let ok = 0, mal = 0; const t = (n, c, x) => { if (c) ok++; else { mal++; console.log('FALLA', n, x === undefined ? '' : JSON.stringify(x)); } }, cerca = (a, b) => Math.abs(a - b) < 1e-6;
-const pac = { corte: '2026-12-09', ventana: 'Mes a la fecha', canales: [
-  { c: 'ecommerce', nombre: 'Web', g: 'ok', pct: 105, real: 1050, plan: 1000 }, { c: 'app', nombre: 'App', g: 'alta', pct: 80, real: 400, plan: 500 },
-  { c: 'whatsapp', nombre: 'WhatsApp', g: 'sin', real: null, plan: null }, { c: 'llamadas', nombre: 'Llamadas', g: 'ok', pct: 100, real: 90, plan: 90 }] };
+// El Centro NO recalcula el mes: usa lo que publica la Revisión Diaria (mismas cifras que sus tarjetas)
+const mes = (real, plan, cierre, meta, extra) => Object.assign({ real, plan, cumpl: Math.round(1000 * real / plan) / 10, brecha: real - plan, parcial: false, diasCapturados: 9, diasRestantes: 21, cierre, piso: cierre && Math.round(cierre * 0.97), techo: cierre && Math.round(cierre * 1.03), meta }, extra || {});
+const pac = { corte: '2026-12-09', ventana: 'Mes a la fecha', actualizado: '2026-12-09T10:00:00Z',
+  mes: mes(1540, 1590, 4700, 4800, { puente: { trafico: -30, conversion: -15, ticket: -5, sinCaptura: 0, sinBase: 0, total: -50 } }),
+  canales: [
+    { c: 'ecommerce', nombre: 'Web', g: 'ok', pct: 105, mes: mes(1050, 1000, 3300, 3000) }, { c: 'app', nombre: 'App', g: 'alta', pct: 80, mes: mes(400, 500, 1200, 1500) },
+    { c: 'whatsapp', nombre: 'WhatsApp', g: 'sin', mes: null }, { c: 'llamadas', nombre: 'Llamadas', g: 'ok', pct: 100, mes: mes(90, 90, 270, 300) }] };
 const R = CC.resultado(pac);
-t('consolidado = Σ real ÷ Σ plan (no promedio de %)', cerca(R.total.pct, 100 * 1540 / 1590) && R.total.real === 1540 && R.total.plan === 1590, R.total);
-t('promedio de porcentajes sería distinto', Math.abs(R.total.pct - (105 + 80 + 100) / 3) > 1);
-t('canal sin dato no es cero ni entra al total', R.canales[2].estado === 'sin datos' && R.canales[2].pct === null && R.cobertura.con === 3 && R.cobertura.de === 4);
-t('brecha por canal = real − plan', R.canales[1].brecha === -100 && R.canales[0].brecha === 50);
-t('las brechas de los canales con dato suman la brecha total', cerca(R.canales.filter(c => c.brecha !== null).reduce((s, c) => s + c.brecha, 0), R.total.brecha));
-const v = CC.resultado(null), v2 = CC.resultado({ canales: [{ c: 'a', g: 'sin' }] }), v3 = CC.resultado({ canales: [{ c: 'a', g: 'ok', real: 10, plan: 0 }] });
-t('sin pacing: sin total ni NaN', v.hay === false && v.total === null && v2.total === null && v3.total === null && !/NaN|Infinity/.test(JSON.stringify([v, v2, v3])));
+t('el total del mes es EXACTAMENTE el que publicó la Revisión Diaria (no una suma propia)', R.total.real === 1540 && R.total.plan === 1590 && R.total.pct === pac.mes.cumpl && R.total.brecha === -50, R.total);
+t('la proyección del Centro es la publicada (aunque la suma de canales diera otra cifra)', R.proyTotal.cierre === 4700 && R.proyTotal.meta === 4800 && 3300 + 1200 + 270 !== 4700 && cerca(R.proyTotal.pct, 100 * 4700 / 4800), R.proyTotal);
+t('cada canal trae su mes tal como lo publicó (real, plan, cumplimiento, brecha, cierre)', R.canales[1].real === 400 && R.canales[1].plan === 500 && R.canales[1].pct === 80 && R.canales[1].brecha === -100 && R.canales[1].proy.cierre === 1200);
+t('canal sin mes publicado: sin datos, no cero', R.canales[2].real === null && R.canales[2].pct === null && R.canales[2].proy === null && R.canales[2].estado === 'sin datos' && R.cobertura.con === 3 && R.cobertura.de === 4);
+t('el ritmo reciente (ventana) es otra lectura y queda aparte del mes', R.canales[0].estado === 'en pacing' && R.canales[0].ritmoPct === 105 && R.canales[1].estado === 'fuera de pacing');
+t('puente: tráfico + conversión + ticket + sin captura + sin base = total (exacto)', R.puente && R.puente.trafico + R.puente.conversion + R.puente.ticket + R.puente.sinCaptura + R.puente.sinBase === R.puente.total);
+t('puente con una parte faltante: no se pinta', CC.resultado({ canales: [], mes: mes(10, 20, 30, 40, { puente: { trafico: 1 } }) }).puente === null);
+const v = CC.resultado(null), v2 = CC.resultado({ canales: [{ c: 'a', g: 'sin' }] }), v3 = CC.resultado({ canales: [{ c: 'a', g: 'ok', mes: { real: 10, plan: 0 } }], mes: { real: 5, plan: 0 } });
+t('sin mes publicado o con plan 0: sin total ni NaN', v.hay === false && v.total === null && v2.total === null && v2.enFormatoViejo === true && v3.total === null && v3.canales[0].real === null && !/NaN|Infinity/.test(JSON.stringify([v, v2, v3])));
+t('sin cierre ni meta: no hay proyección (no se inventa)', CC.resultado({ canales: [], mes: { real: 10, plan: 20, cumpl: 50 } }).proyTotal === null);
+t('captura parcial queda marcada', CC.resultado({ canales: [], mes: mes(10, 20, 30, 40, { parcial: true }) }).total.parcial === true);
 // Hallazgos
 t('nivel: decidir+alta = Crítica', CC.nivelDe({ tipo: 'decidir', pri: 'alta' }) === 'Crítica' && CC.nivelDe({ tipo: 'semana', pri: 'alta' }) === 'Alta' && CC.nivelDe({ tipo: 'semana', pri: 'media' }) === 'Media' && CC.nivelDe({ tipo: 'oportunidad', pri: 'impulsar' }) === 'Informativa' && CC.nivelDe(null) === 'Informativa');
 const res = { rd: { items: [{ tipo: 'semana', pri: 'media', t: 'M' }, { tipo: 'decidir', pri: 'alta', t: 'C' }] }, co: { items: [{ tipo: 'oportunidad', pri: 'impulsar', t: 'O' }, { tipo: 'semana', pri: 'alta', t: 'A' }] }, de: { items: [{ tipo: 'decidir', pri: 'alta', t: 'VIEJO' }] } };
@@ -38,4 +46,20 @@ t('prioritarias: vencidas primero', A.prioritarias[0].comp === '2026-12-01');
 const AV = CC.acciones(null, hoy); t('sin acciones: ceros, sin error', AV.total === 0 && AV.abiertas === 0 && !/NaN/.test(JSON.stringify(AV)));
 const M = CC.modelo({ pac, res, lista: L, hoy, viejo: k => k === 'de', nombres: { rd: 'RD', tc: 'TC', co: 'CO', de: 'DE' } });
 t('modelo junta las tres fuentes y avisa qué falta', M.resultado.hay && M.hallazgos.items.length === 4 && M.acciones.abiertas === 3 && M.faltan.join() === 'TC');
+
+// Impacto, persistencia y niveles
+const hoy2 = '2026-12-14', res2 = { rd: { items: [
+  { tipo: 'semana', pri: 'media', t: 'M-viejo', desde: '2026-12-09', imp: 500, impTipo: 'observado' }, { tipo: 'semana', pri: 'media', t: 'M-nuevo', desde: '2026-12-14', imp: 9000, impTipo: 'observado' },
+  { tipo: 'decidir', pri: 'alta', t: 'C-sin-cifra', desde: '2026-12-14' }, { tipo: 'decidir', pri: 'alta', t: 'C-pesos', desde: '2026-12-13', imp: 700, impTipo: 'proyectado' },
+  { tipo: 'decidir', pri: 'alta', t: 'C-estimado', desde: '2026-12-14', est: { n: 40, u: 'pedidos que no llegan' } }, { tipo: 'semana', pri: 'media', t: 'M-negativo', imp: -5 }] } };
+const H2 = CC.hallazgos(res2, { nombres: { rd: 'RD' }, hoy: hoy2 }), nm = n => H2.items.find(h => h.t === n);
+t('media con ≥ 3 días publicado sube a Alta; nunca a Crítica', nm('M-viejo').nivel === 'Alta' && nm('M-viejo').nivelBase === 'Media' && nm('M-nuevo').nivel === 'Media' && CC.PERSISTENCIA_DIAS === 3);
+t('la persistencia queda explicada en los motivos', nm('M-viejo').motivos.some(m => /Persiste 5 días/.test(m)) && nm('M-nuevo').dias === 0);
+t('orden en el nivel: pesos primero, luego estimado en otra unidad, luego sin cifra', H2.items.filter(h => h.nivel === 'Crítica').map(h => h.t).join() === 'C-pesos,C-estimado,C-sin-cifra', H2.items.map(h => h.t));
+t('impacto en pesos solo si es positivo y trae su tipo', nm('M-negativo').imp === null && nm('C-pesos').impTipo === 'proyectado' && nm('M-viejo').impTipo === 'observado');
+t('estimado en otra unidad no se vuelve pesos', nm('C-estimado').imp === null && nm('C-estimado').est.n === 40 && /pedidos/.test(nm('C-estimado').est.u));
+t('sin fecha de publicación: no inventa persistencia', CC.hallazgos({ rd: { items: [{ tipo: 'semana', pri: 'media', t: 'x' }] } }, { hoy: hoy2 }).items[0].dias === null);
+// Perfil: el Gerente solo ve lo que le toca (rol g); el Analista, todo
+const resR = { rd: { items: [{ tipo: 'decidir', pri: 'alta', rol: ['g'], t: 'Para gerente' }, { tipo: 'semana', pri: 'media', rol: ['a'], t: 'Solo analista' }, { tipo: 'semana', pri: 'media', t: 'Sin rol (ambos)' }] } };
+t('rol g: sin lo exclusivo del analista; rol a y sin rol: todo lo suyo', CC.hallazgos(resR, { rol: 'g' }).items.map(h => h.t).join() === 'Para gerente,Sin rol (ambos)' && CC.hallazgos(resR, {}).items.length === 3 && CC.hallazgos(resR, { rol: 'a' }).items.map(h => h.t).join() === 'Solo analista,Sin rol (ambos)');
 console.log(mal ? `HAY FALLAS: ${mal}` : `Centro de Dirección: ${ok} comprobaciones`); process.exit(mal ? 1 : 0);
